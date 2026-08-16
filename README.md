@@ -11,6 +11,8 @@ The project demonstrates more than basic CRUD operations. It includes DTO-based 
 - .NET 9
 - Entity Framework Core
 - SQL Server
+- JWT Bearer Authentication
+- ASP.NET Core Rate Limiting
 - xUnit
 - Moq
 - ASP.NET Core `WebApplicationFactory`
@@ -66,6 +68,7 @@ Pagination responses include:
 
 | Method | Endpoint | Description |
 |---|---|---|
+| POST | `/api/auth/login` | Authenticate and obtain a JWT | No |
 | GET | `/api/Movies` | Retrieve paginated and filtered movies |
 | GET | `/api/Movies/{id}` | Retrieve a movie by ID |
 | POST | `/api/Movies` | Create a movie |
@@ -132,6 +135,126 @@ Examples include:
 - Valid pagination values
 
 ASP.NET Core `[ApiController]` automatically returns `400 Bad Request` when request validation fails.
+
+## Authentication
+
+The Movies API is protected using JWT Bearer authentication.
+
+Clients authenticate through:
+
+```http
+POST /api/auth/login
+```
+
+A successful login returns an access token and expiration time:
+
+```json
+{
+  "accessToken": "eyJhbGciOiJIUzI1NiIs...",
+  "expiresAt": "2026-08-16T12:00:00Z"
+}
+```
+
+Protected requests send the token using the standard HTTP Authorization header:
+
+```http
+Authorization: Bearer <access-token>
+```
+
+The request pipeline validates:
+
+- JWT signature
+- Issuer
+- Audience
+- Token expiration
+- User identity claims
+
+The Movies controller uses `[Authorize]`, so requests without a valid access token return:
+
+```http
+401 Unauthorized
+```
+
+The authentication flow is:
+
+```text
+POST /api/auth/login
+        ↓
+Credentials validated
+        ↓
+JWT generated
+        ↓
+Client receives access token
+        ↓
+Authorization: Bearer <token>
+        ↓
+JWT authentication
+        ↓
+[Authorize]
+        ↓
+Movies API
+```
+
+The JWT contains a stable user identifier that can also be used by infrastructure such as the rate limiter.
+
+The demo credentials and JWT signing key are stored using .NET User Secrets during development rather than being committed to source control.
+
+> The built-in login implementation is intended for demonstrating JWT authentication. A production application would typically delegate credential management and token issuance to a dedicated identity provider.
+
+## Rate Limiting
+
+Protected API endpoints use ASP.NET Core rate limiting to protect the application from excessive request traffic.
+
+Rate limiting is partitioned by the authenticated user's identity.
+
+```text
+User A
+  ↓
+JWT User ID
+  ↓
+Rate Limit Partition A
+
+User B
+  ↓
+JWT User ID
+  ↓
+Rate Limit Partition B
+```
+
+Each authenticated user therefore receives an independent request quota rather than all users sharing one global limit.
+
+The API uses a fixed-window rate limiter.
+
+For example:
+
+```text
+Permit Limit: 100 requests
+Window:       1 minute
+```
+
+When a user exceeds the configured limit, the API returns:
+
+```http
+429 Too Many Requests
+```
+
+The request pipeline is:
+
+```text
+HTTP Request
+     ↓
+JWT Authentication
+     ↓
+User Identity
+     ↓
+Per-User Rate Limiter
+     ↓
+Authorization
+     ↓
+Controller
+```
+
+The limiter uses the authenticated user's stable identifier as the partition key, allowing request limits to be enforced independently for each user.
 
 ## Optimistic Concurrency
 
@@ -234,8 +357,10 @@ The API uses standard HTTP status codes including:
 | `201 Created` | Movie created successfully |
 | `204 No Content` | Update/delete/reactivate completed successfully |
 | `400 Bad Request` | Request or query validation failed |
+| `401 Unauthorized` | Missing, invalid, or expired authentication token |
 | `404 Not Found` | Movie does not exist |
 | `409 Conflict` | Concurrency or duplicate record conflict |
+| `429 Too Many Requests` | User exceeded the configured request rate |
 | `500 Internal Server Error` | Unexpected server error |
 
 ## OpenAPI
@@ -351,6 +476,9 @@ SQL Server
 
 The integration suite verifies scenarios including:
 
+- Login and JWT token generation
+- Unauthorized access returning `401`
+- Authenticated access to protected endpoints
 - Successful movie creation
 - Database persistence
 - Invalid requests returning `400`
@@ -360,6 +488,8 @@ The integration suite verifies scenarios including:
 - Soft delete
 - Reactivation
 - Pagination and pagination metadata
+
+Protected API integration tests authenticate through the actual `/api/auth/login` endpoint and attach the returned JWT as a Bearer token. This allows the tests to exercise the same authentication pipeline used by real API clients.
 
 The API integration tests replace the normal database registration with the dedicated test database to ensure automated tests never modify the normal application database.
 
@@ -422,6 +552,14 @@ The API follows a layered request flow:
 ```text
 Client
   ↓
+HTTPS
+  ↓
+JWT Authentication
+  ↓
+Per-User Rate Limiting
+  ↓
+Authorization
+  ↓
 ASP.NET Core Controller
   ↓
 DTO Mapping
@@ -482,10 +620,14 @@ The focus is not simply implementing endpoints, but applying patterns commonly u
 - Clear API contracts
 - Separation of concerns
 - Validation
+- JWT authentication and authorization
+- Secure development secret management
+- Per-user rate limiting
 - Error handling
-- Concurrency protection
+- Optimistic concurrency protection
 - Database integrity
-- Asynchronous programming
-- Observability
-- Automated testing
+- Asynchronous programming and cancellation
+- Health monitoring
+- OpenAPI documentation
+- Automated unit and integration testing
 - Containerization

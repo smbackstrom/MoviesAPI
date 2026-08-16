@@ -7,6 +7,7 @@ using Movies.Api.DTO;
 using Movies.Api.Models;
 using Movies.Api.Tests.Integration;
 using System.Net;
+using System.Net.Http.Headers;
 using System.Net.Http.Json;
 
 
@@ -37,11 +38,40 @@ namespace Movies.Api.Tests
 
             await TestDatabaseCleaner.ClearMoviesAsync(context);
         }
+        private async Task AuthenticateAsync()
+        {
+            LoginRequest loginRequest = new()
+            {
+                Username = "demo",
+                Password = "Movies123!"
+            };
+
+            HttpResponseMessage response =
+                await _client.PostAsJsonAsync(
+                    "/api/auth/login",
+                    loginRequest);
+
+            response.EnsureSuccessStatusCode();
+
+            LoginResponse? loginResponse =
+                await response.Content
+                    .ReadFromJsonAsync<LoginResponse>();
+
+            Assert.NotNull(loginResponse);
+            Assert.NotEmpty(loginResponse.AccessToken);
+
+            _client.DefaultRequestHeaders.Authorization =
+                new AuthenticationHeaderValue(
+                    "Bearer",
+                    loginResponse.AccessToken);
+        }
+
 
         [Fact]
         public async Task GetMovie_WhenMovieDoesNotExist_Returns404()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             // Act
@@ -58,6 +88,7 @@ namespace Movies.Api.Tests
         public async Task PostMovie_WhenValid_ReturnsCreatedAndSavesMovie()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             CreateMovieRequest request = new()
@@ -116,6 +147,7 @@ namespace Movies.Api.Tests
         public async Task PostMovie_WhenTitleIsMissing_ReturnsBadRequest()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             var request = new
@@ -140,6 +172,7 @@ namespace Movies.Api.Tests
         public async Task PutMovie_WhenRowVersionIsStale_ReturnsConflict()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             Movie movie = new Movie
@@ -210,6 +243,7 @@ namespace Movies.Api.Tests
         public async Task DeleteMovie_WhenMovieExists_ReturnsNoContentAndSetsIsActiveFalse()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             Movie movie = new Movie
@@ -256,6 +290,7 @@ namespace Movies.Api.Tests
         public async Task ReactivateMovie_WhenMovieIsInactive_ReturnsNoContentAndSetsIsActiveTrue()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             Movie movie = new Movie
@@ -304,6 +339,7 @@ namespace Movies.Api.Tests
         public async Task GetMovies_WithPagination_ReturnsCorrectPagedResponse()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             List<Movie> movies =
@@ -388,6 +424,7 @@ namespace Movies.Api.Tests
         public async Task DeleteMovie_WhenMovieDoesNotExist_ReturnsNotFound()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             // Act
@@ -404,6 +441,7 @@ namespace Movies.Api.Tests
         public async Task ReactivateMovie_WhenMovieDoesNotExist_ReturnsNotFound()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             // Act
@@ -422,6 +460,7 @@ namespace Movies.Api.Tests
         public async Task GetMovies_WhenPageIsZero_ReturnsBadRequest()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             // Act
@@ -439,6 +478,7 @@ namespace Movies.Api.Tests
         public async Task GetMovies_WhenPageSizeIsZero_ReturnsBadRequest()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             // Act
@@ -456,6 +496,7 @@ namespace Movies.Api.Tests
         public async Task GetMovies_WhenSortByIsInvalid_ReturnsBadRequest()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             // Act
@@ -473,6 +514,7 @@ namespace Movies.Api.Tests
         public async Task GetMovies_WhenReleaseYearIsInvalid_ReturnsBadRequest()
         {
             // Arrange
+            await AuthenticateAsync();
             await ClearDatabaseAsync();
 
             // Act
@@ -483,6 +525,22 @@ namespace Movies.Api.Tests
             // Assert
             Assert.Equal(
                 HttpStatusCode.BadRequest,
+                response.StatusCode);
+        }
+
+        [Fact]
+        public async Task GetMovies_WithoutToken_ReturnsUnauthorized()
+        {
+            // Arrange
+            _client.DefaultRequestHeaders.Authorization = null;
+
+            // Act
+            HttpResponseMessage response =
+                await _client.GetAsync("/api/movies");
+
+            // Assert
+            Assert.Equal(
+                HttpStatusCode.Unauthorized,
                 response.StatusCode);
         }
     }
